@@ -1,10 +1,16 @@
 <!doctype html>
 <html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#132c24">
+<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="./icon-180.png">
 <title>Agenda Auto | Gestão de estética automotiva</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f0f3f1;color:#172b25;font:15px system-ui,sans-serif}header{background:#132c24;color:#fff;padding:25px max(5vw,20px);display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}header strong{font-size:23px;letter-spacing:-.6px}header small{display:block;color:#b9d0c5;margin-top:4px}main{max-width:1200px;margin:auto;padding:35px 22px}h1{margin:0;font-size:clamp(27px,5vw,39px);letter-spacing:-1px}h2{margin:0;font-size:21px}.lead{color:#51665c;margin:7px 0 24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:13px;margin-bottom:28px}.card,.panel{background:white;border:1px solid #dce5df;border-radius:16px}.card{padding:18px}.card span{display:block;margin-top:8px;font-size:24px;font-weight:750}.card:last-child{background:#dff6e9}.panel{overflow:hidden}.bar,nav,.filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.bar{padding:18px 20px;justify-content:space-between}.filters{padding:0 20px 14px}nav{margin-bottom:13px}button,input,select{font:inherit}button{border:1px solid #b9cbc1;border-radius:9px;background:#fff;color:#19382b;padding:9px 13px;cursor:pointer}button:hover{background:#e4f2ea}button.primary,nav button[aria-pressed="true"]{background:#14533b;color:white;border-color:#14533b}button.primary:hover{background:#1a674a}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}th,td{padding:13px 16px;border-top:1px solid #e6ece8}th{background:#f7faf8;color:#40594d;font-size:13px}.empty{color:#51665c;text-align:center;padding:34px}.tag{border-radius:20px;padding:4px 9px;background:#e8f3ec}.negative{color:#a02c26}.positive{color:#136340}dialog{max-width:min(540px,94vw);width:100%;border:1px solid #cedbd3;border-radius:17px;padding:23px;color:#172b25}dialog::backdrop{background:#10251cb3}form{display:grid;gap:12px;margin-top:15px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}label{display:grid;gap:5px;font-size:14px;color:#324e40}input,select{min-width:0;max-width:100%;padding:8px 10px;border:1px solid #b9cbc1;border-radius:8px;background:white;color:#172b25}.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}.error{color:#a02c26;margin:0}.foot{color:#51665c;font-size:13px;margin:14px 0}.sr{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+[hidden]{display:none!important}.header-actions{display:flex;gap:8px;flex-wrap:wrap}
+#installHelp p{line-height:1.5}#installHelp li{margin-block:8px}
+@media(max-width:540px){header{padding:16px}main{padding:22px 14px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:20px}.card{padding:12px}.card span{font-size:19px}.bar{padding:15px}.filters{padding-inline:15px}button{min-height:44px}input,select{font-size:16px}.fields{grid-template-columns:1fr}dialog{max-height:calc(100dvh - 24px);overflow:auto}}
 </style>
-<header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><button id="backup">Baixar backup</button></header>
+<header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><div class="header-actions"><button id="installApp" hidden>Instalar app</button><button id="backup">Baixar backup</button></div></header>
 <main>
 <h1>Painel de gestão</h1><p class="lead">Organize os atendimentos e acompanhe o caixa.</p>
 <div class="cards" id="summary" aria-live="polite"></div>
@@ -17,10 +23,50 @@
 <p id="notice" role="status"></p>
 </main>
 <dialog id="editor" aria-labelledby="editorTitle"><h2 id="editorTitle"></h2><form id="recordForm"><div class="fields" id="fields"></div><p id="formError" class="error" role="alert"></p><div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary">Salvar</button></div></form></dialog>
+<dialog id="installHelp" aria-labelledby="installTitle">
+<h2 id="installTitle">Instalar Agenda Auto</h2>
+<ul>
+<li><strong>Android:</strong> abra o site no Chrome, toque no menu ⋮ e escolha <strong>Adicionar à tela inicial</strong> ou <strong>Instalar app</strong>.</li>
+<li><strong>iPhone:</strong> abra o site no Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Se aparecer, ative <strong>Abrir como App</strong>.</li>
+</ul>
+<p>Entre com a conta que tem acesso ao site privado. Para levar registros de outro navegador ou aparelho, use o backup.</p>
+<form method="dialog" class="actions"><button class="primary">Fechar</button></form>
+</dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const key = 'agenda-auto-v1';
+const installButton = $('installApp');
+let installPrompt;
+if (location.protocol === 'https:') {
+ const standalone = matchMedia('(display-mode: standalone)');
+ const updateInstallButton = () => {
+  installButton.hidden = standalone.matches || navigator.standalone === true;
+ };
+ updateInstallButton();
+ standalone.addEventListener('change', updateInstallButton);
+ window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+ });
+ window.addEventListener('appinstalled', () => {
+  installPrompt = undefined;
+  installButton.hidden = true;
+ });
+ installButton.onclick = async () => {
+  if (!installPrompt) {
+   $('installHelp').showModal();
+   return;
+  }
+  const promptEvent = installPrompt;
+  installPrompt = undefined;
+  try {
+   await promptEvent.prompt();
+  } catch {
+   $('installHelp').showModal();
+  }
+ };
+}
 const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const money = value => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value/100);
 const day = value => value.split('-').reverse().join('/');
@@ -256,4 +302,3 @@ render();
 if(!storageReadable)$('notice').textContent='Não foi possível ler o armazenamento deste navegador.';
 </script>
 </html>
-
