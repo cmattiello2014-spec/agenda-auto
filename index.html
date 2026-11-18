@@ -10,7 +10,7 @@
 #installHelp p{line-height:1.5}#installHelp li{margin-block:8px}
 @media(max-width:540px){header{padding:16px}main{padding:22px 14px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:20px}.card{padding:12px}.card span{font-size:19px}.bar{padding:15px}.filters{padding-inline:15px}button{min-height:44px}input,select{font-size:16px}.fields{grid-template-columns:1fr}dialog{max-height:calc(100dvh - 24px);overflow:auto}}
 </style>
-<header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><div class="header-actions"><button id="installApp" hidden>Instalar app</button><button id="backup">Baixar backup</button></div></header>
+<header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><div class="header-actions"><button id="installApp" hidden>Instalar app</button><button id="backup">Baixar backup</button><form method="post" action="/sair" style="margin:0"><button>Sair</button></form></div></header>
 <main>
 <h1>Painel de gestão</h1><p class="lead">Organize os atendimentos e acompanhe o caixa.</p>
 <div class="cards" id="summary" aria-live="polite"></div>
@@ -302,3 +302,4 @@ render();
 if(!storageReadable)$('notice').textContent='Não foi possível ler o armazenamento deste navegador.';
 </script>
 </html>
+
