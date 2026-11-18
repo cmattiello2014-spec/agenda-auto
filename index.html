@@ -72,7 +72,7 @@ if (location.protocol === 'https:') {
 const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const money = value => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value/100);
 const day = value => value.split('-').reverse().join('/');
-const blank = () => ({agenda:[],services:[],cash:[],vendors:[],quotes:[],payments:[],materials:[],movements:[],photos:[]});
+const blank = () => ({agenda:[],services:[],cash:[],vendors:[],quotes:[],payments:[],materials:[],movements:[],photos:[],clients:[]});
 const statuses = ['Agendado','Confirmado','Em andamento','Concluído','Cancelado'];
 const types = ['Entrada','Saída'];
 let data = blank();
@@ -168,7 +168,7 @@ function openEditor(record,prefill={}){
   let value=draft[name]??(name==='date'?(active==='agenda'?agendaDate||dateNow():dateNow()):'');
   if(type==='select'){
    const choices=optionsFor(active,name);
-   if(name==='vendor'||(!value&&(name==='service'||name==='booking'||name==='material')))el.append(new Option(name==='vendor'?'Sem fornecedor':'Selecione',''));
+   if(name==='vendor'||name==='clientId'||(!value&&(name==='service'||name==='booking'||name==='material'||name==='clientId')))el.append(new Option(name==='vendor'?'Sem fornecedor':'Selecione',''));
    for(const choice of choices)el.append(new Option(choice.label,choice.value));
    if(value&&!choices.some(choice=>choice.value===value))el.append(new Option(value,value));
    if(!value&&(name==='status'||name==='type'||name==='method'))value=choices[0]?.value||'';
@@ -189,6 +189,7 @@ function openEditor(record,prefill={}){
    if(svc)form.elements.amount.value=(svc.amount/100).toFixed(2);
   };
  }
+ configureEditor(active,$('recordForm'));
  $('editor').showModal();
 }
 async function remove(record){
@@ -235,10 +236,12 @@ $('recordForm').onsubmit=async event=>{
   }
   validateBusinessRow(active,row);
   const changed=editing?data[active].map(r=>r.id===editing?row:r):[...data[active],row];
+  const created=!editing;
   await persist({...data,[active]:changed});
   if(active==='agenda'&&agendaDate)agendaDate=row.date;
   if(active==='cash')cashMonth=row.date.slice(0,7);
   $('editor').close();render();$('notice').textContent='Registro salvo.';
+  if(active==='quotes'&&created)showQuoteShare(row);
  }catch(error){$('formError').textContent=error.message;}
 };
 $('cancel').onclick=()=>$('editor').close();

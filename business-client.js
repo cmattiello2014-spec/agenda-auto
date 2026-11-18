@@ -20,8 +20,12 @@ const pendingFor=(id,exclude='')=>data.payments.filter(record=>record.booking===
 const openBalance=booking=>Math.max(0,booking.amount-received(booking.id));
 groups.agenda.fields.push(['plate','Placa (para o histórico)','text'],['returnDate','Retorno recomendado','date'],['notes','Observações','text']);
 Object.assign(groups,{
+ clients:{title:'Clientes',singular:'cliente',add:'Novo cliente',cols:['Nome','Cidade','Telefone'],
+  fields:[['name','Nome','text',true],['city','Cidade','text',true],['phone','Telefone com DDD','tel',true]],
+  row:r=>[r.name,r.city,r.phone]},
+
  quotes:{title:'Orçamentos',singular:'orçamento',add:'Novo orçamento',cols:['Data','Cliente','Veículo','Serviço','Valor','Status'],
-  fields:[['date','Data','date',true],['customer','Cliente','text',true],['vehicle','Veículo / placa','text',true],['service','Serviço','select',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['notes','Descrição / condições','text']],
+  fields:[['date','Data','date',true],['clientId','Cliente cadastrado','select'],['customer','Nome para o orçamento','text',true],['phone','Telefone alternativo (com DDD)','tel'],['vehicle','Veículo / placa','text',true],['service','Serviço','select',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['notes','Descrição / condições','text']],
   row:r=>[day(r.date),r.customer,r.vehicle,r.service,money(r.amount),r.status]},
  payments:{title:'Pagamentos',singular:'pagamento',add:'Nova parcela ou sinal',cols:['Atendimento','Descrição','Vencimento','Valor','Status','Recebido em'],
   fields:[['booking','Atendimento','select',true],['description','Descrição (ex. sinal ou parcela 1)','text',true],['date','Vencimento','date',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['paidDate','Data do recebimento','date'],['method','Forma de pagamento','select',true]],
@@ -35,6 +39,7 @@ Object.assign(groups,{
 });
 
 function optionsFor(section,name){
+ if(name==='clientId')return data.clients.map(r=>({label:r.name+' · '+r.city,value:r.id}));
  if(name==='booking')return data.agenda.filter(r=>r.status!=='Cancelado'||r.id===draft.booking).map(r=>({label:bookingLabel(r.id),value:r.id}));
  if(name==='material')return data.materials.map(r=>({label:r.name,value:r.id}));
  const lists={service:data.services.map(r=>r.name),vendor:['',...data.vendors.map(r=>r.name)],
@@ -43,6 +48,20 @@ function optionsFor(section,name){
  return (lists[name]||[]).filter(Boolean).map(value=>({label:value,value}));
 }
 
+function configureEditor(section,form){
+ if(section!=='quotes')return;
+ const {clientId,customer,phone,service,amount}=form.elements;
+ clientId.onchange=()=>{
+  const client=pick(data.clients,clientId.value);
+  if(!client)return;
+  customer.value=client.name;
+  phone.value='';
+ };
+ service.onchange=()=>{
+  const selected=data.services.find(r=>r.name===service.value);
+  if(selected)amount.value=(selected.amount/100).toFixed(2);
+ };
+}
 function cashRecords(){
  const paid=data.payments.filter(r=>r.status==='Pago').map(r=>({
   id:r.id,type:'Entrada',date:r.paidDate,amount:r.amount,fromPayment:true,
@@ -52,6 +71,8 @@ function cashRecords(){
 }
 
 function validateBusinessRow(section,row){
+ if(section==='clients'&&!whatsNumber(row.phone))throw Error('Informe um telefone válido com DDD.');
+ if(section==='quotes'&&row.phone&&!whatsNumber(row.phone))throw Error('Informe um telefone válido com DDD.');
  if(section==='agenda'&&row.amount<received(row.id)+pendingFor(row.id))throw Error('O valor precisa cobrir os pagamentos lançados.');
  if(section==='cash'&&row.appointment){
   const booking=pick(data.agenda,row.appointment);
@@ -80,13 +101,24 @@ function validateBusinessRow(section,row){
 }
 
 function deleteBlock(section,row){
+ if(section==='clients'&&data.quotes.some(r=>r.clientId===row.id))return 'Este cliente tem orçamentos vinculados. Edite os orçamentos para desvincular o cliente antes de excluir.';
  if(section==='agenda'&&(data.payments.some(r=>r.booking===row.id)||data.photos.some(r=>r.booking===row.id)))return 'Remova os pagamentos e as fotos vinculados antes de excluir o atendimento.';
  if(section==='materials'&&data.movements.some(r=>r.material===row.id))return 'Este insumo possui movimentações vinculadas.';
  if(section==='movements'&&stock(row.material,row.id)<0)return 'O saldo do insumo ficaria negativo.';
  return '';
 }
 
+let clientSearch='';
 function filterRows(section,rows,controls){
+ if(section==='clients'){
+  const label=node('label','Buscar cliente');
+  const input=node('input');
+  input.type='search';input.value=clientSearch;
+  input.onchange=()=>{clientSearch=input.value;render();};
+  label.append(input);controls.append(label);
+  if(clientSearch)controls.append(button('Limpar busca',()=>{clientSearch='';render();}));
+  return rows.filter(r=>[r.name,r.city,r.phone].some(value=>normalize(value).includes(normalize(clientSearch))));
+ }
  if(section==='agenda'){
   const label=node('label','Buscar cliente ou placa');
   const search=node('input');
@@ -113,6 +145,9 @@ function bookingReady(booking,status){
  openEditor(null,{booking:booking.id,amount,status,paidDate:status==='Pago'?dateNow():''});
 }
 function addRowActions(section,record,actions){
+ if(section==='clients')actions.append(button('Novo orçamento',()=>{
+  active='quotes';render();openEditor(null,{clientId:record.id,customer:record.name});
+ }));
  if(section==='agenda'){
   actions.append(button('Histórico e fotos',()=>showHistory(record)));
   if(record.status!=='Cancelado'){
@@ -125,8 +160,9 @@ function addRowActions(section,record,actions){
  if(section==='materials')actions.append(button('Movimentar',()=>{
   active='movements';render();openEditor(null,{material:record.id});
  }));
+ if(section==='quotes')actions.append(button('Enviar pelo WhatsApp',()=>showQuoteShare(record)));
  if(section==='quotes'&&record.status==='Aprovado')actions.append(button('Agendar serviço',()=>{
-  active='agenda';render();openEditor(null,{customer:record.customer,vehicle:record.vehicle,service:record.service,amount:record.amount,notes:record.notes});
+  active='agenda';render();openEditor(null,{customer:record.customer,phone:quotePhone(record),vehicle:record.vehicle,service:record.service,amount:record.amount,notes:record.notes});
  }));
 }
 
@@ -137,6 +173,43 @@ function showDetail(title){
  return body;
 }
 
+function whatsNumber(value){
+ let phone=(value||'').replace(/\D/g,'');
+ if(phone.length===10||phone.length===11)phone='55'+phone;
+ return /^[1-9]\d{9,14}$/.test(phone)?phone:'';
+}
+function quotePhone(record){
+ if(record.phone)return record.phone;
+ const linked=pick(data.clients,record.clientId);
+ if(linked)return linked.phone;
+ return '';
+}
+function whatsLink(phone,message,label){
+ const link=node('a',label);
+ link.href='https://wa.me/'+phone+'?text='+encodeURIComponent(message);
+ link.target='_blank';link.rel='noopener noreferrer';
+ return link;
+}
+function showQuoteShare(record){
+ const body=showDetail('Enviar orçamento pelo WhatsApp');
+ const text=['Olá, '+record.customer+'!', 'Segue o orçamento da estética automotiva:',
+  'Veículo: '+record.vehicle,'Serviço: '+record.service,'Valor: '+money(record.amount),
+  ...(record.notes?['Condições: '+record.notes]:[]),'Se quiser agendar, é só me avisar.'].join('\n');
+ const preview=node('div');
+ preview.style.whiteSpace='pre-wrap';
+ preview.textContent=text;
+ const label=node('label','Telefone do cliente');
+ const input=node('input');input.type='tel';input.value=quotePhone(record);input.placeholder='DDD + número';
+ label.append(input);
+ const sendTarget=node('div');
+ const update=()=>{
+  const phone=whatsNumber(input.value);
+  sendTarget.replaceChildren(phone?whatsLink(phone,text,'Abrir orçamento no WhatsApp'):node('p','Informe o telefone com DDD para abrir o WhatsApp.'));
+ };
+ input.oninput=update;
+ update();
+ body.append(label,preview,sendTarget);
+}
 function confirmMessage(record){
  let phone=record.phone.replace(/\D/g,'');
  if(phone.length===10||phone.length===11)phone='55'+phone;

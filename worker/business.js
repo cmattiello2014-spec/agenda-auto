@@ -1,4 +1,4 @@
-const collections = ['agenda','services','cash','vendors','quotes','payments','materials','movements','photos'];
+const collections = ['agenda','services','cash','vendors','quotes','payments','materials','movements','photos','clients'];
 const photoId = /^[a-f0-9-]{36}$/;
 
 async function readBody(request, limit) {
@@ -34,6 +34,7 @@ async function businessAPI(path, request, db, now) {
     let input;
     try { input=JSON.parse(new TextDecoder().decode(body)); } catch { return json({error:'Dados inválidos.'},400); }
     const { revision, data } = input ?? {};
+    if(data && typeof data==='object' && !Object.hasOwn(data, 'clients')) data.clients=[];
     if (!Number.isSafeInteger(revision) || revision < 0 || !data ||
         !collections.every(key => Array.isArray(data[key]) && data[key].every(row => typeof row?.id === 'string'))) {
       return json({error:'Dados inválidos.'},400);
