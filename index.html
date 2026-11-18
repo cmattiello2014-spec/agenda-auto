@@ -9,9 +9,10 @@
 [hidden]{display:none!important}.header-actions{display:flex;gap:8px;flex-wrap:wrap}
 #installHelp p{line-height:1.5}#installHelp li{margin-block:8px}
 @media(max-width:540px){header{padding:16px}main{padding:22px 14px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:20px}.card{padding:12px}.card span{font-size:19px}.bar{padding:15px}.filters{padding-inline:15px}button{min-height:44px}input,select{font-size:16px}.fields{grid-template-columns:1fr}dialog{max-height:calc(100dvh - 24px);overflow:auto}}
+.statusbar{display:flex;align-items:center;gap:10px;margin:12px 0;flex-wrap:wrap}.statusbar p{margin:0}.low{color:#9b3d15;font-weight:700}.detail-list{display:grid;gap:12px;margin:16px 0}.detail-list article{border:1px solid #dae3dd;border-radius:10px;padding:10px}.detail-list img{display:block;width:min(100%,350px);height:auto;border-radius:8px;margin:6px 0}.detail-list p{margin:5px 0}.photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.detail-list a{color:#14533b}.foot button{margin:4px}.install-links{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 <header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><div class="header-actions"><button id="installApp" hidden>Instalar app</button><button id="backup">Baixar backup</button><form method="post" action="/sair" style="margin:0"><button>Sair</button></form></div></header>
-<main>
+<main><div class="statusbar"><p id="syncStatus" role="status">Carregando dados…</p><button id="refreshData">Atualizar dados</button><button id="cloudBackups">Cópias automáticas</button></div>
 <h1>Painel de gestão</h1><p class="lead">Organize os atendimentos e acompanhe o caixa.</p>
 <div class="cards" id="summary" aria-live="polite"></div>
 <nav aria-label="Áreas do sistema" id="navigation"></nav>
@@ -19,7 +20,7 @@
 <div class="bar"><h2 id="sectionTitle"></h2><button class="primary" id="add"></button></div>
 <div class="filters" id="filters"></div><div class="scroll" id="records"></div>
 </section>
-<p class="foot">Os registros ficam salvos neste navegador. Use o backup para guardar uma cópia ou transferir os dados. <button id="restore">Restaurar backup</button><input hidden type="file" id="backupFile" accept=".json,application/json"></p>
+<p class="foot">Baixe uma cópia dos registros ou importe um backup antigo. <button id="restore">Restaurar backup</button><input hidden type="file" id="backupFile" accept=".json,application/json"></p>
 <p id="notice" role="status"></p>
 </main>
 <dialog id="editor" aria-labelledby="editorTitle"><h2 id="editorTitle"></h2><form id="recordForm"><div class="fields" id="fields"></div><p id="formError" class="error" role="alert"></p><div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary">Salvar</button></div></form></dialog>
@@ -32,6 +33,7 @@
 <p>Entre com a conta que tem acesso ao site privado. Para levar registros de outro navegador ou aparelho, use o backup.</p>
 <form method="dialog" class="actions"><button class="primary">Fechar</button></form>
 </dialog>
+<dialog id="detail" aria-labelledby="detailTitle"><h2 id="detailTitle"></h2><div id="detailBody" class="detail-list"></div><form method="dialog" class="actions"><button>Fechar</button></form></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -70,11 +72,11 @@ if (location.protocol === 'https:') {
 const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const money = value => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value/100);
 const day = value => value.split('-').reverse().join('/');
-const blank = () => ({agenda:[],services:[],cash:[],vendors:[]});
+const blank = () => ({agenda:[],services:[],cash:[],vendors:[],quotes:[],payments:[],materials:[],movements:[],photos:[]});
 const statuses = ['Agendado','Confirmado','Em andamento','Concluído','Cancelado'];
 const types = ['Entrada','Saída'];
-let data = blank(), storageReadable = true;
-try{data = JSON.parse(localStorage.getItem(key)) ?? blank();}catch{storageReadable=false;}
+let data = blank();
+try{data = {...blank(),...JSON.parse(localStorage.getItem(key))};}catch{}
 let active='agenda', editing='', agendaDate='', cashMonth=dateNow().slice(0,7);
 const groups={
  agenda:{title:'Agenda', singular:'agendamento', add:'Novo agendamento', cols:['Data e hora','Cliente','Veículo','Serviço','Valor','Status'], fields:[
@@ -95,14 +97,10 @@ function node(tag,text,className){
 function button(text,action){
  const el=node('button',text);el.type='button';el.onclick=action;return el;
 }
-function persist(next){
- if(!storageReadable)throw Error('O armazenamento local está indisponível.');
- localStorage.setItem(key,JSON.stringify(next));
- data=next;
-}
+
 function render(){
  const group=groups[active], today=dateNow();
- const monthly=data.cash.filter(r=>r.date.startsWith(cashMonth));
+ const monthly=cashRecords().filter(r=>r.date.startsWith(cashMonth));
  const totals=types.map(type=>monthly.filter(r=>r.type===type).reduce((total,r)=>total+r.amount,0));
  $('summary').replaceChildren(...[
  ['Agenda de hoje',data.agenda.filter(r=>r.date===today&&r.status!=='Cancelado').length],
@@ -128,7 +126,8 @@ function render(){
    filter.append(button('Hoje',()=>{agendaDate=today;render();}),button('Todas as datas',()=>{agendaDate='';render();}));
    rows=rows.filter(r=>!agendaDate||r.date===agendaDate).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   }else rows=monthly.sort((a,b)=>b.date.localeCompare(a.date));
- }else rows.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+ }else rows.sort((a,b)=>(a.name||a.date||'').localeCompare(b.name||b.date||'','pt-BR'));
+ rows=filterRows(active,rows,filter);
  const records=$('records');records.replaceChildren();
  if(!rows.length){records.append(node('p','Nenhum registro para exibir.','empty'));return;}
  const table=node('table');
@@ -144,17 +143,13 @@ function render(){
    if(active==='cash'&&i===4)cell.className=record.type==='Saída'?'negative':'positive';
   });
   const actions=node('div',undefined,'actions');
-  actions.append(button('Editar',()=>openEditor(record)),button('Excluir',()=>remove(record)));
-  if(active==='agenda' && record.status==='Concluído' && !data.cash.some(r=>r.appointment===record.id))
-   actions.append(button('Registrar recebimento',()=>openReceipt(record)));
+  if(!record.fromPayment)actions.append(button('Editar',()=>openEditor(record)),button('Excluir',()=>remove(record)));
+  addRowActions(active,record,actions);
   tr.insertCell().append(actions);
  }
  records.append(table);
 }
-function openReceipt(record){
- active='cash';render();
- openEditor(null,{date:dateNow(),type:'Entrada',description:record.service+' · '+record.customer,amount:record.amount,appointment:record.id});
-}
+
 let draft={};
 function openEditor(record,prefill={}){
  if(active==='agenda'&&!record&&!data.services.length){
@@ -172,16 +167,17 @@ function openEditor(record,prefill={}){
   el.name=name;el.required=!!required;
   let value=draft[name]??(name==='date'?(active==='agenda'?agendaDate||dateNow():dateNow()):'');
   if(type==='select'){
-   const choices={service:data.services.map(r=>r.name),vendor:data.vendors.map(r=>r.name),status:statuses,type:types}[name];
-   if(name==='service'||name==='vendor')el.append(new Option(name==='service'?'Selecione':'Sem fornecedor',''));
-   for(const choice of new Set([...choices,...(value?[value]:[])]))el.append(new Option(choice,choice));
-   if(!value&&(name==='status'||name==='type'))value=choices[0];
+   const choices=optionsFor(active,name);
+   if(name==='vendor'||(!value&&(name==='service'||name==='booking'||name==='material')))el.append(new Option(name==='vendor'?'Sem fornecedor':'Selecione',''));
+   for(const choice of choices)el.append(new Option(choice.label,choice.value));
+   if(value&&!choices.some(choice=>choice.value===value))el.append(new Option(value,value));
+   if(!value&&(name==='status'||name==='type'||name==='method'))value=choices[0]?.value||'';
   }else if(type==='money'){
    el.type='number';el.min='0';el.step='0.01';el.inputMode='decimal';
    if(value!=='')value=(value/100).toFixed(2);
   }else{
    el.type=type;
-   if(type==='number'){el.min='1';el.max='1440';el.step='1';}
+   if(type==='number'){el.min=name==='minimum'?'0':'1';el.max=name==='duration'?'1440':'1000000';el.step='1';}
    if(type==='text'||type==='tel'||type==='email')el.maxLength=180;
   }
   el.value=value;holder.append(el);fields.append(holder);
@@ -195,19 +191,21 @@ function openEditor(record,prefill={}){
  }
  $('editor').showModal();
 }
-function remove(record){
+async function remove(record){
+ const blocked=deleteBlock(active,record);
+ if(blocked){$('notice').textContent=blocked;return;}
  if(active==='agenda'&&data.cash.some(r=>r.appointment===record.id)){
   $('notice').textContent='Este agendamento tem um recebimento vinculado. Exclua o lançamento no caixa antes de excluir o agendamento.';return;
  }
  if(!confirm('Excluir este registro?'))return;
- try{persist({...data,[active]:data[active].filter(r=>r.id!==record.id)});render();$('notice').textContent='Registro excluído.';}
+ try{await persist({...data,[active]:data[active].filter(r=>r.id!==record.id)});render();$('notice').textContent='Registro excluído.';}
  catch(error){$('notice').textContent=error.message;}
 }
 const minutes=time=>Number(time.slice(0,2))*60+Number(time.slice(3));
 function recordId(){
  return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 }
-$('recordForm').onsubmit=event=>{
+$('recordForm').onsubmit=async event=>{
  event.preventDefault();
  const values=Object.fromEntries([...new FormData(event.currentTarget)].map(([k,v])=>[k,v.trim()]));
  const row={...draft,...values,id:editing||recordId()};
@@ -235,8 +233,9 @@ $('recordForm').onsubmit=event=>{
    if(row.type!=='Entrada')throw Error('O recebimento vinculado precisa ser do tipo Entrada.');
    if(data.cash.some(r=>r.id!==editing&&r.appointment===row.appointment))throw Error('Esse recebimento já foi lançado.');
   }
+  validateBusinessRow(active,row);
   const changed=editing?data[active].map(r=>r.id===editing?row:r):[...data[active],row];
-  persist({...data,[active]:changed});
+  await persist({...data,[active]:changed});
   if(active==='agenda'&&agendaDate)agendaDate=row.date;
   if(active==='cash')cashMonth=row.date.slice(0,7);
   $('editor').close();render();$('notice').textContent='Registro salvo.';
@@ -254,18 +253,18 @@ function validateBackup(value){
  if(value?.version!==1)throw Error('Formato de backup inválido.');
  const result=blank();
  for(const [id,group] of Object.entries(groups)){
-  if(!Array.isArray(value[id]))throw Error('O backup está incompleto.');
+  if(!Array.isArray(value[id])&&['agenda','services','cash','vendors'].includes(id))throw Error('O backup está incompleto.');
   const ids=new Set();
-  result[id]=value[id].map(row=>{
+  result[id]=(value[id]||[]).map(row=>{
    if(typeof row?.id!=='string'||!row.id||ids.has(row.id))throw Error('O backup contém registros inválidos.');
    ids.add(row.id);
    const clean={id:row.id};
    for(const [name,,type,required] of group.fields){
     const field=row[name]??'';
     const valid=type==='money'?Number.isSafeInteger(field)&&field>=0:
-     type==='number'?Number.isInteger(field)&&field>=1&&field<=1440:
+     type==='number'?Number.isInteger(field)&&field>=(name==='minimum'?0:1)&&field<=(name==='duration'?1440:1000000):
      typeof field==='string'&&(!required||field.trim())&&
-     (type!=='date'||/^\d{4}-\d{2}-\d{2}$/.test(field))&&
+     (type!=='date'||!field||/^\d{4}-\d{2}-\d{2}$/.test(field))&&
      (type!=='time'||/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(field));
     if(!valid)throw Error('O backup contém campos inválidos.');
     clean[name]=field;
@@ -281,6 +280,7 @@ function validateBackup(value){
    return clean;
   });
  }
+ result.photos=Array.isArray(value.photos)?value.photos.filter(photo=>/^[a-f0-9-]{36}$/.test(photo?.id)&&typeof photo.booking==='string'&&['Antes','Depois'].includes(photo.kind)):[];
  const receipts=new Set();
  for(const entry of result.cash){
   if(!entry.appointment)continue;
@@ -295,11 +295,9 @@ $('backupFile').onchange=async event=>{
  try{
   const restored=validateBackup(JSON.parse(await file.text()));
   if(!confirm('Substituir os registros deste navegador pelo conteúdo do backup?'))return;
-  persist(restored);render();$('notice').textContent='Backup restaurado.';
+  await persist(restored);render();$('notice').textContent='Backup restaurado.';
  }catch(error){$('notice').textContent='Falha ao restaurar: '+error.message;}
 };
-render();
-if(!storageReadable)$('notice').textContent='Não foi possível ler o armazenamento deste navegador.';
-</script>
-</html>
 
+</script><script src="./business-client.js"></script>
+</html>

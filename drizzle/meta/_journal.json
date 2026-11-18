@@ -1,1 +1,20 @@
-{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1795000000000,"tag":"0000_owner_auth","breakpoints":true}]}
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795000000000,
+      "tag": "0000_owner_auth",
+      "breakpoints": true
+    },
+    {
+      "breakpoints": true,
+      "when": 1795000000001,
+      "version": "6",
+      "tag": "0001_business_data",
+      "idx": 1
+    }
+  ]
+}

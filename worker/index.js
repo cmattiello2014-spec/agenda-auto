@@ -142,8 +142,12 @@ export default {
       if (hash) await db.prepare('DELETE FROM owner_session WHERE token_hash = ?').bind(hash).run();
       return redirect('/', { 'Set-Cookie': sessionCookie('', 0), 'Clear-Site-Data': '"cache"' });
     }
-    if (path !== '/' || !readable) return response('Página não encontrada.', 404);
+
     const session = account && hash && await db.prepare('SELECT 1 FROM owner_session WHERE token_hash = ? AND expires_at > ?').bind(hash, now).first();
+    if (path.startsWith('/api/')) {
+      return session ? businessAPI(path,request,db,now) : response('Sessão expirada.',401);
+    }
+    if (path !== '/' || !readable) return response('Página não encontrada.', 404);
     if (!session) {
       const page = authPage(!account);
       return request.method === 'HEAD' ? new Response(null, { status: page.status, headers: page.headers }) : page;
@@ -151,4 +155,3 @@ export default {
     return response(request.method === 'HEAD' ? null : bytes(assets['/'].body), 200, { 'Content-Type': assets['/'].type });
   }
 };
-
