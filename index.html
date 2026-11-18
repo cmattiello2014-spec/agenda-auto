@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agenda Auto | Gestão de estética automotiva</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f3f1;color:#172b25;font:15px system-ui,sans-serif}header{background:#132c24;color:#fff;padding:25px max(5vw,20px);display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}header strong{font-size:23px;letter-spacing:-.6px}header small{display:block;color:#b9d0c5;margin-top:4px}main{max-width:1200px;margin:auto;padding:35px 22px}h1{margin:0;font-size:clamp(27px,5vw,39px);letter-spacing:-1px}h2{margin:0;font-size:21px}.lead{color:#51665c;margin:7px 0 24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:13px;margin-bottom:28px}.card,.panel{background:white;border:1px solid #dce5df;border-radius:16px}.card{padding:18px}.card span{display:block;margin-top:8px;font-size:24px;font-weight:750}.card:last-child{background:#dff6e9}.panel{overflow:hidden}.bar,nav,.filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.bar{padding:18px 20px;justify-content:space-between}.filters{padding:0 20px 14px}nav{margin-bottom:13px}button,input,select{font:inherit}button{border:1px solid #b9cbc1;border-radius:9px;background:#fff;color:#19382b;padding:9px 13px;cursor:pointer}button:hover{background:#e4f2ea}button.primary,nav button[aria-pressed="true"]{background:#14533b;color:white;border-color:#14533b}button.primary:hover{background:#1a674a}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}th,td{padding:13px 16px;border-top:1px solid #e6ece8}th{background:#f7faf8;color:#40594d;font-size:13px}.empty{color:#51665c;text-align:center;padding:34px}.tag{border-radius:20px;padding:4px 9px;background:#e8f3ec}.negative{color:#a02c26}.positive{color:#136340}dialog{max-width:min(540px,94vw);width:100%;border:1px solid #cedbd3;border-radius:17px;padding:23px;color:#172b25}dialog::backdrop{background:#10251cb3}form{display:grid;gap:12px;margin-top:15px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}label{display:grid;gap:5px;font-size:14px;color:#324e40}input,select{min-width:0;max-width:100%;padding:8px 10px;border:1px solid #b9cbc1;border-radius:8px;background:white;color:#172b25}.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}.error{color:#a02c26;margin:0}.foot{color:#51665c;font-size:13px;margin:14px 0}.sr{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+</style>
+<header><div><strong>Agenda Auto</strong><small>Gestão de estética automotiva</small></div><button id="backup">Baixar backup</button></header>
+<main>
+<h1>Painel de gestão</h1><p class="lead">Organize os atendimentos e acompanhe o caixa.</p>
+<div class="cards" id="summary" aria-live="polite"></div>
+<nav aria-label="Áreas do sistema" id="navigation"></nav>
+<section class="panel" aria-labelledby="sectionTitle">
+<div class="bar"><h2 id="sectionTitle"></h2><button class="primary" id="add"></button></div>
+<div class="filters" id="filters"></div><div class="scroll" id="records"></div>
+</section>
+<p class="foot">Os registros ficam salvos neste navegador. Use o backup para guardar uma cópia ou transferir os dados. <button id="restore">Restaurar backup</button><input hidden type="file" id="backupFile" accept=".json,application/json"></p>
+<p id="notice" role="status"></p>
+</main>
+<dialog id="editor" aria-labelledby="editorTitle"><h2 id="editorTitle"></h2><form id="recordForm"><div class="fields" id="fields"></div><p id="formError" class="error" role="alert"></p><div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary">Salvar</button></div></form></dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const key = 'agenda-auto-v1';
+const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+const money = value => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value/100);
+const day = value => value.split('-').reverse().join('/');
+const blank = () => ({agenda:[],services:[],cash:[],vendors:[]});
+const statuses = ['Agendado','Confirmado','Em andamento','Concluído','Cancelado'];
+const types = ['Entrada','Saída'];
+let data = blank(), storageReadable = true;
+try{data = JSON.parse(localStorage.getItem(key)) ?? blank();}catch{storageReadable=false;}
+let active='agenda', editing='', agendaDate='', cashMonth=dateNow().slice(0,7);
+const groups={
+ agenda:{title:'Agenda', singular:'agendamento', add:'Novo agendamento', cols:['Data e hora','Cliente','Veículo','Serviço','Valor','Status'], fields:[
+ ['date','Data','date',true],['time','Horário','time',true],['customer','Cliente','text',true],['phone','Telefone','tel'],['vehicle','Veículo / placa','text',true],['service','Serviço','select',true],['amount','Valor (R$)','money',true],['status','Status','select',true]], row:r=>[day(r.date)+' às '+r.time,r.phone?r.customer+' · '+r.phone:r.customer,r.vehicle,r.service,money(r.amount),r.status]},
+ services:{title:'Serviços e preços',singular:'serviço',add:'Novo serviço',cols:['Serviço','Preço','Duração'],fields:[
+ ['name','Serviço','text',true],['amount','Preço (R$)','money',true],['duration','Duração em minutos','number',true]],row:r=>[r.name,money(r.amount),r.duration+' min']},
+ cash:{title:'Fluxo de caixa',singular:'lançamento',add:'Novo lançamento',cols:['Data','Tipo','Descrição','Fornecedor','Valor'],fields:[
+ ['date','Data','date',true],['type','Tipo','select',true],['description','Descrição','text',true],['vendor','Fornecedor','select'],['amount','Valor (R$)','money',true]],row:r=>[day(r.date),r.type,r.description,r.vendor||'—',(r.type==='Saída'?'−':'+')+money(r.amount)]},
+ vendors:{title:'Fornecedores',singular:'fornecedor',add:'Novo fornecedor',cols:['Fornecedor','Produtos / serviços','Telefone','E-mail'],fields:[
+ ['name','Fornecedor','text',true],['products','Produtos / serviços','text'],['phone','Telefone','tel'],['email','E-mail','email']],row:r=>[r.name,r.products||'—',r.phone||'—',r.email||'—']}
+};
+function node(tag,text,className){
+ const el=document.createElement(tag);
+ if(text!==undefined)el.textContent=text;
+ if(className)el.className=className;
+ return el;
+}
+function button(text,action){
+ const el=node('button',text);el.type='button';el.onclick=action;return el;
+}
+function persist(next){
+ if(!storageReadable)throw Error('O armazenamento local está indisponível.');
+ localStorage.setItem(key,JSON.stringify(next));
+ data=next;
+}
+function render(){
+ const group=groups[active], today=dateNow();
+ const monthly=data.cash.filter(r=>r.date.startsWith(cashMonth));
+ const totals=types.map(type=>monthly.filter(r=>r.type===type).reduce((total,r)=>total+r.amount,0));
+ $('summary').replaceChildren(...[
+ ['Agenda de hoje',data.agenda.filter(r=>r.date===today&&r.status!=='Cancelado').length],
+ ['Entradas do mês',money(totals[0])],['Saídas do mês',money(totals[1])],['Saldo do mês',money(totals[0]-totals[1])]
+ ].map(([label,value])=>{
+  const card=node('div',label,'card');card.append(node('span',value));return card;
+ }));
+ $('navigation').replaceChildren(...Object.entries(groups).map(([id,item])=>{
+  const el=button(item.title,()=>{active=id;render();});
+  el.setAttribute('aria-pressed',id===active);return el;
+ }));
+ $('sectionTitle').textContent=group.title;
+ $('add').textContent=group.add;
+ const filter=$('filters');filter.replaceChildren();
+ let rows=[...data[active]];
+ if(active==='agenda'||active==='cash'){
+  const label=node('label',active==='agenda'?'Filtrar por data':'Mês do caixa');
+  const input=node('input');input.type=active==='agenda'?'date':'month';
+  input.value=active==='agenda'?agendaDate:cashMonth;
+  input.onchange=()=>{if(active==='agenda')agendaDate=input.value;else cashMonth=input.value||dateNow().slice(0,7);render();};
+  label.append(input);filter.append(label);
+  if(active==='agenda'){
+   filter.append(button('Hoje',()=>{agendaDate=today;render();}),button('Todas as datas',()=>{agendaDate='';render();}));
+   rows=rows.filter(r=>!agendaDate||r.date===agendaDate).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  }else rows=monthly.sort((a,b)=>b.date.localeCompare(a.date));
+ }else rows.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+ const records=$('records');records.replaceChildren();
+ if(!rows.length){records.append(node('p','Nenhum registro para exibir.','empty'));return;}
+ const table=node('table');
+ const headings=table.createTHead().insertRow();
+ for(const col of [...group.cols,'Ações']){const th=node('th',col);th.scope='col';headings.append(th);}
+ const body=table.createTBody();
+ for(const record of rows){
+  const tr=body.insertRow();
+  group.row(record).forEach((value,i)=>{
+   const cell=tr.insertCell();
+   if(active==='agenda'&&i===5)cell.append(node('span',value,'tag'));
+   else cell.textContent=value;
+   if(active==='cash'&&i===4)cell.className=record.type==='Saída'?'negative':'positive';
+  });
+  const actions=node('div',undefined,'actions');
+  actions.append(button('Editar',()=>openEditor(record)),button('Excluir',()=>remove(record)));
+  if(active==='agenda' && record.status==='Concluído' && !data.cash.some(r=>r.appointment===record.id))
+   actions.append(button('Registrar recebimento',()=>openReceipt(record)));
+  tr.insertCell().append(actions);
+ }
+ records.append(table);
+}
+function openReceipt(record){
+ active='cash';render();
+ openEditor(null,{date:dateNow(),type:'Entrada',description:record.service+' · '+record.customer,amount:record.amount,appointment:record.id});
+}
+let draft={};
+function openEditor(record,prefill={}){
+ if(active==='agenda'&&!record&&!data.services.length){
+  $('notice').textContent='Cadastre um serviço com preço e duração para começar a agendar.';
+  active='services';render();openEditor(null);return;
+ }
+ editing=record?.id||'';
+ draft=record||prefill;
+ $('editorTitle').textContent=record?'Editar '+groups[active].singular:groups[active].add;
+ $('formError').textContent='';
+ const fields=$('fields');fields.replaceChildren();
+ for(const [name,label,type,required] of groups[active].fields){
+  const holder=node('label',label);
+  const el=node(type==='select'?'select':'input');
+  el.name=name;el.required=!!required;
+  let value=draft[name]??(name==='date'?(active==='agenda'?agendaDate||dateNow():dateNow()):'');
+  if(type==='select'){
+   const choices={service:data.services.map(r=>r.name),vendor:data.vendors.map(r=>r.name),status:statuses,type:types}[name];
+   if(name==='service'||name==='vendor')el.append(new Option(name==='service'?'Selecione':'Sem fornecedor',''));
+   for(const choice of new Set([...choices,...(value?[value]:[])]))el.append(new Option(choice,choice));
+   if(!value&&(name==='status'||name==='type'))value=choices[0];
+  }else if(type==='money'){
+   el.type='number';el.min='0';el.step='0.01';el.inputMode='decimal';
+   if(value!=='')value=(value/100).toFixed(2);
+  }else{
+   el.type=type;
+   if(type==='number'){el.min='1';el.max='1440';el.step='1';}
+   if(type==='text'||type==='tel'||type==='email')el.maxLength=180;
+  }
+  el.value=value;holder.append(el);fields.append(holder);
+ }
+ if(active==='agenda'){
+  const form=$('recordForm');
+  form.elements.service.onchange=()=>{
+   const svc=data.services.find(r=>r.name===form.elements.service.value);
+   if(svc)form.elements.amount.value=(svc.amount/100).toFixed(2);
+  };
+ }
+ $('editor').showModal();
+}
+function remove(record){
+ if(active==='agenda'&&data.cash.some(r=>r.appointment===record.id)){
+  $('notice').textContent='Este agendamento tem um recebimento vinculado. Exclua o lançamento no caixa antes de excluir o agendamento.';return;
+ }
+ if(!confirm('Excluir este registro?'))return;
+ try{persist({...data,[active]:data[active].filter(r=>r.id!==record.id)});render();$('notice').textContent='Registro excluído.';}
+ catch(error){$('notice').textContent=error.message;}
+}
+const minutes=time=>Number(time.slice(0,2))*60+Number(time.slice(3));
+function recordId(){
+ return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+}
+$('recordForm').onsubmit=event=>{
+ event.preventDefault();
+ const values=Object.fromEntries([...new FormData(event.currentTarget)].map(([k,v])=>[k,v.trim()]));
+ const row={...draft,...values,id:editing||recordId()};
+ try{
+  for(const [name,label,,required] of groups[active].fields){
+   if(required&&!values[name])throw Error('Preencha o campo '+label+'.');
+  }
+  if('amount' in row){
+   row.amount=Math.round(Number(row.amount)*100);
+   if(!Number.isSafeInteger(row.amount)||row.amount<0||(active==='cash'&&!row.amount))throw Error('Informe um valor válido para este registro.');
+  }
+  if(active==='services'||active==='vendors'){
+   if(data[active].some(r=>r.id!==editing&&r.name.toLowerCase()===row.name.toLowerCase()))throw Error('Já existe um cadastro com este nome.');
+  }
+  if(active==='services')row.duration=Number(row.duration);
+  if(active==='agenda'){
+   const service=data.services.find(r=>r.name===row.service);
+   row.duration= row.service===draft.service && draft.duration ? draft.duration : service?.duration;
+   if(!row.duration)throw Error('Selecione um serviço com duração cadastrada.');
+   const start=minutes(row.time),end=start+row.duration;
+   if(end>1440)throw Error('O atendimento precisa terminar no mesmo dia.');
+   if(row.status!=='Cancelado'&&data.agenda.some(r=>r.id!==editing&&r.status!=='Cancelado'&&r.date===row.date&&minutes(r.time)<end&&start<minutes(r.time)+r.duration))throw Error('Já existe um atendimento que ocupa esse horário.');
+  }
+  if(active==='cash'&&row.appointment){
+   if(row.type!=='Entrada')throw Error('O recebimento vinculado precisa ser do tipo Entrada.');
+   if(data.cash.some(r=>r.id!==editing&&r.appointment===row.appointment))throw Error('Esse recebimento já foi lançado.');
+  }
+  const changed=editing?data[active].map(r=>r.id===editing?row:r):[...data[active],row];
+  persist({...data,[active]:changed});
+  if(active==='agenda'&&agendaDate)agendaDate=row.date;
+  if(active==='cash')cashMonth=row.date.slice(0,7);
+  $('editor').close();render();$('notice').textContent='Registro salvo.';
+ }catch(error){$('formError').textContent=error.message;}
+};
+$('cancel').onclick=()=>$('editor').close();
+$('add').onclick=()=>openEditor(null);
+$('backup').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,...data},null,2)],{type:'application/json'}));
+ const link=node('a');link.href=url;link.download='agenda-auto-'+dateNow()+'.json';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$('restore').onclick=()=>$('backupFile').click();
+function validateBackup(value){
+ if(value?.version!==1)throw Error('Formato de backup inválido.');
+ const result=blank();
+ for(const [id,group] of Object.entries(groups)){
+  if(!Array.isArray(value[id]))throw Error('O backup está incompleto.');
+  const ids=new Set();
+  result[id]=value[id].map(row=>{
+   if(typeof row?.id!=='string'||!row.id||ids.has(row.id))throw Error('O backup contém registros inválidos.');
+   ids.add(row.id);
+   const clean={id:row.id};
+   for(const [name,,type,required] of group.fields){
+    const field=row[name]??'';
+    const valid=type==='money'?Number.isSafeInteger(field)&&field>=0:
+     type==='number'?Number.isInteger(field)&&field>=1&&field<=1440:
+     typeof field==='string'&&(!required||field.trim())&&
+     (type!=='date'||/^\d{4}-\d{2}-\d{2}$/.test(field))&&
+     (type!=='time'||/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(field));
+    if(!valid)throw Error('O backup contém campos inválidos.');
+    clean[name]=field;
+   }
+   if(id==='agenda'){
+    if(!statuses.includes(row.status)||!Number.isInteger(row.duration)||row.duration<1||minutes(row.time)+row.duration>1440)throw Error('Há um agendamento inválido no backup.');
+    clean.duration=row.duration;
+   }
+   if(id==='cash'){
+    if(!types.includes(row.type)||row.amount===0)throw Error('Há um lançamento inválido no backup.');
+    if(row.appointment)clean.appointment=row.appointment;
+   }
+   return clean;
+  });
+ }
+ const receipts=new Set();
+ for(const entry of result.cash){
+  if(!entry.appointment)continue;
+  if(receipts.has(entry.appointment)||entry.type!=='Entrada'||!result.agenda.some(r=>r.id===entry.appointment))throw Error('Há um recebimento inválido no backup.');
+  receipts.add(entry.appointment);
+ }
+ return result;
+}
+$('backupFile').onchange=async event=>{
+ const file=event.currentTarget.files[0];event.currentTarget.value='';
+ if(!file)return;
+ try{
+  const restored=validateBackup(JSON.parse(await file.text()));
+  if(!confirm('Substituir os registros deste navegador pelo conteúdo do backup?'))return;
+  persist(restored);render();$('notice').textContent='Backup restaurado.';
+ }catch(error){$('notice').textContent='Falha ao restaurar: '+error.message;}
+};
+render();
+if(!storageReadable)$('notice').textContent='Não foi possível ler o armazenamento deste navegador.';
+</script>
+</html>
+
