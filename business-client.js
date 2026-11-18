@@ -20,16 +20,16 @@ const pendingFor=(id,exclude='')=>data.payments.filter(record=>record.booking===
 const openBalance=booking=>Math.max(0,booking.amount-received(booking.id));
 groups.agenda.fields.push(['plate','Placa (para o histórico)','text'],['returnDate','Retorno recomendado','date'],['notes','Observações','text']);
 Object.assign(groups,{
- clients:{title:'Clientes',singular:'cliente',add:'Novo cliente',cols:['Nome','Cidade','Telefone'],
-  fields:[['name','Nome','text',true],['city','Cidade','text',true],['phone','Telefone com DDD','tel',true]],
-  row:r=>[r.name,r.city,r.phone]},
+ clients:{title:'Clientes',singular:'cliente',add:'Novo cliente',cols:['Nome','Cidade','Telefone','CPF'],
+  fields:[['name','Nome','text',true],['city','Cidade','text'],['phone','Telefone com DDD','tel'],['cpf','CPF','text']],
+  row:r=>[r.name,r.city||'—',r.phone||'—',formatCPF(r.cpf)||'—']},
 
  quotes:{title:'Orçamentos',singular:'orçamento',add:'Novo orçamento',cols:['Data','Cliente','Veículo','Serviço','Valor','Status'],
   fields:[['date','Data','date',true],['clientId','Cliente cadastrado','select'],['customer','Nome para o orçamento','text',true],['phone','Telefone alternativo (com DDD)','tel'],['vehicle','Veículo / placa','text',true],['service','Serviço','select',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['notes','Descrição / condições','text']],
   row:r=>[day(r.date),r.customer,r.vehicle,r.service,money(r.amount),r.status]},
- payments:{title:'Pagamentos',singular:'pagamento',add:'Nova parcela ou sinal',cols:['Atendimento','Descrição','Vencimento','Valor','Status','Recebido em'],
-  fields:[['booking','Atendimento','select',true],['description','Descrição (ex. sinal ou parcela 1)','text',true],['date','Vencimento','date',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['paidDate','Data do recebimento','date'],['method','Forma de pagamento','select',true]],
-  row:r=>[bookingLabel(r.booking),r.description,day(r.date),money(r.amount),r.status,r.paidDate?day(r.paidDate)+' · '+r.method:'—']},
+ payments:{title:'Pagamentos',singular:'pagamento',add:'Nova parcela ou sinal',cols:['Cliente','Atendimento','Descrição','Vencimento','Valor','Status','Recebido em'],
+  fields:[['customer','Nome do cliente','text',true],['booking','Atendimento (opcional)','select'],['description','Descrição (ex. sinal ou parcela 1)','text',true],['date','Vencimento','date',true],['amount','Valor (R$)','money',true],['status','Status','select',true],['paidDate','Data do recebimento','date'],['method','Forma de pagamento','select',true]],
+  row:r=>[paymentName(r)||'—',r.booking?bookingLabel(r.booking):'—',r.description,day(r.date),money(r.amount),r.status,r.paidDate?day(r.paidDate)+' · '+r.method:'—']},
  materials:{title:'Estoque',singular:'insumo',add:'Novo insumo',cols:['Insumo','Unidade','Saldo','Estoque mínimo','Fornecedor','Reposição'],
   fields:[['name','Insumo','text',true],['unit','Unidade (ex. frasco, ml)','text',true],['minimum','Estoque mínimo','number',true],['vendor','Fornecedor','select']],
   row:r=>[r.name,r.unit,stock(r.id),r.minimum,r.vendor||'—',stock(r.id)<=r.minimum?'Repor':'Em estoque']},
@@ -49,6 +49,30 @@ function optionsFor(section,name){
 }
 
 function configureEditor(section,form){
+ if(section==='payments'){
+  const {customer,booking}=form.elements;
+  const hint=node('small','Selecione um cliente sugerido ou digite um nome novo para cadastrá-lo ao salvar.');
+  const list=node('datalist');list.id='paymentClients';
+  const counts=new Map();
+  for(const client of data.clients){
+   const key=normalize(client.name);
+   counts.set(key,(counts.get(key)||0)+1);
+  }
+  for(const client of data.clients){
+   const label=counts.get(normalize(client.name))===1?client.name:clientLabel(client);
+   list.append(new Option(label,label));
+  }
+  const linked=pick(data.clients,draft.clientId);
+  if(linked)customer.value=counts.get(normalize(linked.name))===1?linked.name:clientLabel(linked);
+  if(!customer.value)customer.value=paymentName(draft);
+  customer.setAttribute('list',list.id);
+  customer.parentElement.append(list,hint);
+  booking.onchange=()=>{
+   const selected=pick(data.agenda,booking.value);
+   if(selected)customer.value=selected.customer;
+  };
+  return;
+ }
  if(section!=='quotes')return;
  const {clientId,customer,phone,service,amount}=form.elements;
  clientId.onchange=()=>{
@@ -65,13 +89,20 @@ function configureEditor(section,form){
 function cashRecords(){
  const paid=data.payments.filter(r=>r.status==='Pago').map(r=>({
   id:r.id,type:'Entrada',date:r.paidDate,amount:r.amount,fromPayment:true,
-  description:r.description+' · '+bookingLabel(r.booking),vendor:''
+  description:r.description+' · '+(paymentName(r)||'Cliente'),vendor:''
  }));
  return [...data.cash,...paid];
 }
 
 function validateBusinessRow(section,row){
- if(section==='clients'&&!whatsNumber(row.phone))throw Error('Informe um telefone válido com DDD.');
+ if(section==='clients'){
+  if(row.phone&&!whatsNumber(row.phone))throw Error('Informe um telefone válido com DDD.');
+  if(row.cpf){
+   if(!validCPF(row.cpf))throw Error('Informe um CPF válido com 11 dígitos.');
+   row.cpf=row.cpf.replace(/\D/g,'');
+   if(data.clients.some(r=>r.id!==row.id&&r.cpf===row.cpf))throw Error('Já existe um cliente com esse CPF.');
+  }
+ }
  if(section==='quotes'&&row.phone&&!whatsNumber(row.phone))throw Error('Informe um telefone válido com DDD.');
  if(section==='agenda'&&row.amount<received(row.id)+pendingFor(row.id))throw Error('O valor precisa cobrir os pagamentos lançados.');
  if(section==='cash'&&row.appointment){
@@ -81,8 +112,9 @@ function validateBusinessRow(section,row){
  }
  if(section==='payments'){
   const booking=pick(data.agenda,row.booking);
-  if(!booking||!row.amount)throw Error('Selecione um atendimento e informe um valor maior que zero.');
-  if(row.amount+received(row.booking,row.id)+pendingFor(row.booking,row.id)>booking.amount)throw Error('Os pagamentos já cadastrados e este valor ultrapassam o total do atendimento.');
+  if(!row.amount)throw Error('Informe um valor maior que zero.');
+  if(row.booking&&!booking)throw Error('Selecione um atendimento existente ou deixe o campo vazio.');
+  if(booking&&row.amount+received(row.booking,row.id)+pendingFor(row.booking,row.id)>booking.amount)throw Error('Os pagamentos já cadastrados e este valor ultrapassam o total do atendimento.');
   if(row.status==='Pago'&&!row.paidDate)throw Error('Informe a data em que o pagamento foi recebido.');
   if(row.status==='Pendente')row.paidDate='';
   if(!paymentStatuses.includes(row.status)||!methods.includes(row.method))throw Error('Pagamento inválido.');
@@ -101,6 +133,7 @@ function validateBusinessRow(section,row){
 }
 
 function deleteBlock(section,row){
+ if(section==='clients'&&data.payments.some(r=>r.clientId===row.id))return 'Este cliente tem pagamentos vinculados.';
  if(section==='clients'&&data.quotes.some(r=>r.clientId===row.id))return 'Este cliente tem orçamentos vinculados. Edite os orçamentos para desvincular o cliente antes de excluir.';
  if(section==='agenda'&&(data.payments.some(r=>r.booking===row.id)||data.photos.some(r=>r.booking===row.id)))return 'Remova os pagamentos e as fotos vinculados antes de excluir o atendimento.';
  if(section==='materials'&&data.movements.some(r=>r.material===row.id))return 'Este insumo possui movimentações vinculadas.';
@@ -117,7 +150,7 @@ function filterRows(section,rows,controls){
   input.onchange=()=>{clientSearch=input.value;render();};
   label.append(input);controls.append(label);
   if(clientSearch)controls.append(button('Limpar busca',()=>{clientSearch='';render();}));
-  return rows.filter(r=>[r.name,r.city,r.phone].some(value=>normalize(value).includes(normalize(clientSearch))));
+  return rows.filter(r=>[r.name,r.city,r.phone,r.cpf].some(value=>normalize(value||'').includes(normalize(clientSearch))));
  }
  if(section==='agenda'){
   const label=node('label','Buscar cliente ou placa');
@@ -130,19 +163,54 @@ function filterRows(section,rows,controls){
   return rows.filter(r=>!historySearch||normalize(r.customer+' '+r.vehicle+' '+(r.plate||'')).includes(normalize(historySearch)));
  }
  if(section==='payments'){
-  const unpaid=data.agenda.filter(r=>r.status!=='Cancelado').reduce((sum,r)=>sum+openBalance(r),0);
+  const unpaid=data.agenda.filter(r=>r.status!=='Cancelado').reduce((sum,r)=>sum+openBalance(r),0)+data.payments.filter(r=>!r.booking&&r.status==='Pendente').reduce((sum,r)=>sum+r.amount,0);
   controls.append(node('strong','Saldo a receber: '+money(unpaid)));
  }
  if(section==='materials')controls.append(button('Itens para repor',showReorder));
  return rows;
 }
 
+function clientLabel(client){
+ const details=[client.city,client.phone].filter(Boolean).join(' · ');
+ const same=data.clients.filter(r=>normalize(r.name)===normalize(client.name)&&r.city===client.city&&r.phone===client.phone);
+ return client.name+(details?' · '+details:'')+(same.length>1||!details?' · cadastro '+client.id.slice(-6):'');
+}
+function paymentName(payment){
+ return pick(data.clients,payment.clientId)?.name || payment.customer || pick(data.agenda,payment.booking)?.customer || '';
+}
+function resolvePaymentClient(row){
+ const selected=data.clients.find(client=>clientLabel(client)===row.customer);
+ const matching=data.clients.filter(client=>normalize(client.name)===normalize(row.customer));
+ if(!selected&&matching.length>1)throw Error('Há clientes com esse nome. Selecione o cadastro correto nas sugestões.');
+ const client=selected||matching[0];
+ if(client){
+  row.clientId=client.id;row.customer=client.name;
+  return data.clients;
+ }
+ const booking=pick(data.agenda,row.booking);
+ const created={id:recordId(),name:row.customer,city:'',cpf:'',phone:whatsNumber(booking?.phone)?booking.phone:''};
+ row.clientId=created.id;
+ return [...data.clients,created];
+}
+function formatCPF(value){
+ return (value||'').replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/,'$1.$2.$3-$4');
+}
+function validCPF(value){
+ if(!/^(\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(value))return false;
+ const digits=value.replace(/\D/g,'').split('').map(Number);
+ if(digits.every(digit=>digit===digits[0]))return false;
+ return [9,10].every(length=>{
+  const sum=digits.slice(0,length).reduce((total,digit,index)=>total+digit*(length+1-index),0);
+  const check=(sum*10)%11;
+  return digits[length]===(check===10?0:check);
+ });
+}
 function normalize(value){return value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9]/g,'');}
 function bookingReady(booking,status){
  active='payments';render();
  const amount=Math.max(0,openBalance(booking)-pendingFor(booking.id));
  if(!amount){$('notice').textContent='O valor do atendimento já está coberto por pagamentos lançados.';return;}
- openEditor(null,{booking:booking.id,amount,status,paidDate:status==='Pago'?dateNow():''});
+ openEditor(null,{booking:booking.id,customer:booking.customer,amount,status,paidDate:status==='Pago'?dateNow():''});
 }
 function addRowActions(section,record,actions){
  if(section==='clients')actions.append(button('Novo orçamento',()=>{

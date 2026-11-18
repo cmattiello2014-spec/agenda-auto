@@ -168,7 +168,7 @@ function openEditor(record,prefill={}){
   let value=draft[name]??(name==='date'?(active==='agenda'?agendaDate||dateNow():dateNow()):'');
   if(type==='select'){
    const choices=optionsFor(active,name);
-   if(name==='vendor'||name==='clientId'||(!value&&(name==='service'||name==='booking'||name==='material'||name==='clientId')))el.append(new Option(name==='vendor'?'Sem fornecedor':'Selecione',''));
+   if(name==='vendor'||name==='clientId'||(active==='payments'&&name==='booking')||(!value&&(name==='service'||name==='booking'||name==='material'||name==='clientId')))el.append(new Option(name==='vendor'?'Sem fornecedor':'Selecione',''));
    for(const choice of choices)el.append(new Option(choice.label,choice.value));
    if(value&&!choices.some(choice=>choice.value===value))el.append(new Option(value,value));
    if(!value&&(name==='status'||name==='type'||name==='method'))value=choices[0]?.value||'';
@@ -235,9 +235,10 @@ $('recordForm').onsubmit=async event=>{
    if(data.cash.some(r=>r.id!==editing&&r.appointment===row.appointment))throw Error('Esse recebimento já foi lançado.');
   }
   validateBusinessRow(active,row);
+  const clients=active==='payments'?resolvePaymentClient(row):data.clients;
   const changed=editing?data[active].map(r=>r.id===editing?row:r):[...data[active],row];
   const created=!editing;
-  await persist({...data,[active]:changed});
+  await persist({...data,clients,[active]:changed});
   if(active==='agenda'&&agendaDate)agendaDate=row.date;
   if(active==='cash')cashMonth=row.date.slice(0,7);
   $('editor').close();render();$('notice').textContent='Registro salvo.';
@@ -269,9 +270,10 @@ function validateBackup(value){
      typeof field==='string'&&(!required||field.trim())&&
      (type!=='date'||!field||/^\d{4}-\d{2}-\d{2}$/.test(field))&&
      (type!=='time'||/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(field));
-    if(!valid)throw Error('O backup contém campos inválidos.');
+    if(!valid&&!(id==='payments'&&name==='customer'&&row.booking&&field===''))throw Error('O backup contém campos inválidos.');
     clean[name]=field;
    }
+   if(id==='payments'&&typeof row.clientId==='string')clean.clientId=row.clientId;
    if(id==='agenda'){
     if(!statuses.includes(row.status)||!Number.isInteger(row.duration)||row.duration<1||minutes(row.time)+row.duration>1440)throw Error('Há um agendamento inválido no backup.');
     clean.duration=row.duration;
