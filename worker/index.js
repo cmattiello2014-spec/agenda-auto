@@ -39,7 +39,7 @@ function redirect(location, headers = {}) {
 
 function authPage(setup, message = '', status = 200) {
   const title = setup ? 'Criar acesso do dono' : 'Entrar no Agenda Auto';
-  const hint = setup ? 'Defina seu usuário e uma senha exclusiva com pelo menos 14 caracteres.' : 'Entre com seu usuário e sua senha.';
+  const hint = setup ? 'Defina seu usuário e uma senha de 6 números.' : 'Entre com seu usuário e sua senha.';
   return response('<!doctype html><html lang="pt-BR"><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta name="theme-color" content="#132c24">' +
@@ -54,9 +54,9 @@ function authPage(setup, message = '', status = 200) {
     (message ? '<p role="alert" class="error">' + message + '</p>' : '') +
     '<form method="post" action="/acesso"><label>Usuário<input name="username" required minlength="3" maxlength="40" ' +
     'autocapitalize="none" spellcheck="false" autocomplete="username"></label>' +
-    '<label>Senha<input name="password" type="password" required maxlength="128" ' +
-    (setup ? 'minlength="14" autocomplete="new-password"' : 'autocomplete="current-password"') +
-    '></label>' + (setup ? '<label>Confirme a senha<input type="password" name="confirm" required minlength="14" maxlength="128" autocomplete="new-password"></label>' : '') +
+    '<label>Senha<input name="password" type="password" required ' +
+    (setup ? 'minlength="6" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="new-password"' : 'maxlength="128" autocomplete="current-password"') +
+    '></label>' + (setup ? '<label>Confirme a senha<input type="password" name="confirm" required minlength="6" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="new-password"></label>' : '') +
     '<button>' + (setup ? 'Criar acesso' : 'Entrar') + '</button></form></main></html>',
     status, {'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'"});
@@ -94,8 +94,8 @@ async function authenticate(request, db, account, identity, now) {
   const username = (form.get('username') ?? '').trim().toLowerCase();
   const password = form.get('password') ?? '';
   if (!account) {
-    if (!/^[a-z0-9._-]{3,40}$/.test(username) || password.length < 14 || password.length > 128 || form.get('confirm') !== password) {
-      return authPage(true, 'Use de 3 a 40 letras sem acento, números, pontos, hífens ou sublinhados no usuário. Digite a mesma senha nos dois campos.', 400);
+    if (!/^[a-z0-9._-]{3,40}$/.test(username) || !/^[0-9]{6}$/.test(password) || form.get('confirm') !== password) {
+      return authPage(true, 'Use de 3 a 40 letras sem acento, números, pontos, hífens ou sublinhados no usuário. Digite a mesma senha de 6 números nos dois campos.', 400);
     }
     const salt = base64(crypto.getRandomValues(new Uint8Array(24)));
     const created = await db.prepare('INSERT OR IGNORE INTO owner_account (id, identity, username, salt, verifier) VALUES (1, ?, ?, ?, ?)')
@@ -155,3 +155,4 @@ export default {
     return response(request.method === 'HEAD' ? null : bytes(assets['/'].body), 200, { 'Content-Type': assets['/'].type });
   }
 };
+
